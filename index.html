@@ -355,11 +355,12 @@ $('alloff').onclick=async()=>{const b=$('alloff');
   setTimeout(refresh,1200)};
 
 /* ---------- fűtési profil (iPad): a Shelly Cloud csak relét kapcsol, ezért a kijelző saját reléje a jelzés.
-   A kijelzőn beállított webhookok: relé BE = Hosszú távollét, relé KI = General (az asztali app állította be). ---------- */
+   A kazán Shelly 1 Gen4-én futó szkript figyeli: relé BE = Hosszú távollét, relé KI = General. ---------- */
 const TH={th:null,relay:null,pname:null,busy:false,msg:'',msgK:''};
 const PROFS=[{name:'General',on:false},{name:'Hosszú távollét',on:true}];
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const same=(a,b)=>!!a&&!!b&&a.trim().toLowerCase()===b.trim().toLowerCase();
+const norm=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+const same=(a,b)=>!!a&&!!b&&norm(a)===norm(b);
 function openProfiles(){overlay('<h3>Fűtési profil</h3><div id="pv"></div><div class="acts"><button type="button" id="pc">Bezárás</button></div>');$('pc').onclick=()=>overlay('');profView()}
 $('thk').onclick=openProfiles;
 function profView(){
@@ -371,13 +372,13 @@ function profView(){
   v.innerHTML=h;v.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>setProfile(PROFS[+b.dataset.i]))}
 function msg(t,k){TH.msg=t;TH.msgK=k||'note';profView()}
 async function setProfile(p){
-  if(TH.busy||same(p.name,TH.pname))return;TH.busy=true;msg('Váltás: '+p.name+'…');
+  if(TH.busy)return;TH.busy=true;msg('Váltás: '+p.name+'…');
   try{
-    if(TH.relay===p.on){await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'off':'on'});await sleep(4000)}
+    if(TH.relay===p.on){await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'off':'on'});await sleep(15000)}
     await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'on':'off'});
     msg('Elküldve, várom a kijelző visszajelzését…');
-    let ok=false;const end=Date.now()+40000;while(Date.now()<end){await sleep(5000);await refresh();if(same(p.name,TH.pname)){ok=true;break}}
-    msg(ok?'Kész: '+p.name+' az aktív profil.':'A relé átkapcsolt, de a kijelző 40 mp alatt nem jelezte a váltást. Nézd meg kicsit később.',ok?'okm':'err')}
+    let ok=false;const end=Date.now()+60000;while(Date.now()<end){await sleep(5000);await refresh();if(same(p.name,TH.pname)){ok=true;break}}
+    msg(ok?'Kész: '+p.name+' az aktív profil.':'A relé átkapcsolt, de a kijelző 60 mp alatt nem jelezte a váltást. Nézd meg kicsit később.',ok?'okm':'err')}
   catch(e){msg(e.message,'err')}
   TH.busy=false;profView()}
 
