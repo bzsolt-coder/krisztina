@@ -393,7 +393,7 @@ async function setProfile(p){
   TH.busy=false;profView()}
 
 /* ---------- hőmérséklet-napló (nappali BLU H&T, Shelly Cloud statisztika; a felhő UTC-ben ad órás vagy napi értéket) ---------- */
-const HIST={};let hRange='24';
+const HIST={};let hRange='168';
 const p2=n=>String(n).padStart(2,'0');
 const utcStr=ms=>{const d=new Date(ms);return d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate())+' '+p2(d.getUTCHours())+':00:00'};
 const toPts=h=>(h||[]).map(x=>({t:Date.parse(String(x.datetime).replace(' ','T')+'Z'),lo:x.min_temperature,hi:x.max_temperature,ok:x.available!==false&&typeof x.min_temperature==='number'&&typeof x.max_temperature==='number'}))
@@ -409,7 +409,7 @@ async function loadHist(r){
   HIST[r]={at:Date.now(),pts};return pts}
 function histChart(){
   const h=$('hc');if(!h)return;
-  h.innerHTML='<div class="hct"><b>Hőmérséklet · nappali</b><div class="seg">'+[['24','24 óra'],['168','168 óra'],['720','1 hónap']].map(([k,l])=>'<button type="button" data-r="'+k+'" aria-pressed="'+(k===hRange)+'">'+l+'</button>').join('')+
+  h.innerHTML='<div class="hct"><b>Hőmérséklet · nappali</b><div class="seg">'+[['168','168 óra'],['720','1 hónap']].map(([k,l])=>'<button type="button" data-r="'+k+'" aria-pressed="'+(k===hRange)+'">'+l+'</button>').join('')+
     '</div></div><div class="hcv" id="hcv"><p class="note">Betöltés…</p></div><p class="note" id="hcs">&nbsp;</p>';
   h.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{hRange=b.dataset.r;histChart()});
   const r=hRange;loadHist(r).then(p=>{if(r===hRange&&$('hcv'))drawHist(p,r)}).catch(e=>{if($('hcv'))$('hcv').innerHTML='<p class="err">Nem sikerült betölteni: '+esc(e.message)+'</p>'})}
