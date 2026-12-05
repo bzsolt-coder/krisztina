@@ -102,6 +102,10 @@ h2{font-size:14px;letter-spacing:.03em}
 .sw[aria-checked=true]{background:var(--ink);border-color:var(--ink)}
 .sw[aria-checked=true]::after{left:25px;background:#000}
 .sw:disabled{opacity:.35}
+.pb{min-height:28px;height:28px;padding:0 14px;border-radius:999px;background:#1a1a1a;border:1px solid #3a3a3a;color:var(--ink);font:13px/1 var(--text);transition:background .2s,color .2s}
+.pb.fire{background:var(--ink);border-color:var(--ink);color:#000}
+.pb:disabled{opacity:.35}
+.dev.fire .ring{fill:var(--ink);stroke:var(--ink)}.dev.fire .ic{stroke:#000}
 .foot{display:flex;gap:8px;margin-top:10px}
 .foot button{flex:1}
 .foot button.arm{background:var(--ink);color:#000;border-color:var(--ink)}
@@ -241,7 +245,7 @@ const el=(tag,attrs,html)=>{const e=document.createElementNS(NS,tag);for(const k
 DEV.forEach((d,i)=>{
   d.key=d.id+':'+d.ch;d.state=null;d.busy=false;
   if(d.t==='light'||d.t==='plug'){d.glow=el('circle',{cx:d.x,cy:d.y,r:d.gr,fill:'url(#'+(d.fill||'gl')+')',class:'glow','clip-path':'url(#c-'+d.clip+')'});$('glows').appendChild(d.glow)}
-  const g=el('g',{class:'dev unk',transform:'translate('+d.x+' '+d.y+')',tabindex:'0',role:'switch','aria-label':d.n,'aria-checked':'false'});
+  const g=el('g',{class:'dev unk',transform:'translate('+d.x+' '+d.y+')',tabindex:'0',role:d.t==='fan'?'button':'switch','aria-label':d.t==='fan'?d.n+' – impulzus':d.n});
   const s=d.r/30;
   g.innerHTML='<circle class="ring" r="'+d.r+'"/><g transform="scale('+s+')">'+ICON[d.t]+'</g>'+(d.lbl?'<text y="'+(d.r+26)+'">'+d.lbl+'</text><text class="w" y="'+(d.r+46)+'"></text>':'')+'<title>'+d.n+'</title>';
   g.addEventListener('click',()=>toggle(d));
@@ -260,7 +264,7 @@ for(const r of rooms){
   const h=document.createElement('div');h.className='grp';h.textContent=r;$('list').appendChild(h);
   for(const d of DEV.filter(x=>x.room===r)){
     const row=document.createElement('div');row.className='row';
-    row.innerHTML='<span></span><span class="w"></span><button type="button" class="sw" role="switch" aria-checked="false" disabled></button>';
+    row.innerHTML='<span></span><span class="w"></span>'+(d.t==='fan'?'<button type="button" class="pb" disabled>Indít</button>':'<button type="button" class="sw" role="switch" aria-checked="false" disabled></button>');
     row.children[0].textContent=d.n;const b=row.children[2];b.setAttribute('aria-label',d.n);b.onclick=()=>toggle(d);
     d.row=row;d.sw=b;d.wt=row.children[1];$('list').appendChild(row);
   }
@@ -272,12 +276,12 @@ function paint(){
     const st=d.state;const cls=['dev'];if(d.fill==='gp')cls.push('purple');
     if(!st)cls.push('unk');else if(!st.online)cls.push('off-line');else{known++;if(st.on){cls.push('on');on++}}
     if(d.busy)cls.push('busy');
-    d.g.setAttribute('class',cls.join(' '));d.g.setAttribute('aria-checked',String(!!(st&&st.on)));
+    if(d.fire)cls.push('fire');d.g.setAttribute('class',cls.join(' '));if(d.t!=='fan')d.g.setAttribute('aria-checked',String(!!(st&&st.on)));
     if(d.glow)d.glow.setAttribute('class','glow'+(st&&st.on?' on':''));
     const w=st&&st.on&&st.p!=null?Math.round(st.p)+' W':'';
     const wt=d.g.querySelector('text.w');if(wt)wt.textContent=w;
     d.wt.textContent=st?(st.online?w:'offline'):'';
-    d.sw.setAttribute('aria-checked',String(!!(st&&st.on)));d.sw.disabled=!live||!st||!st.online||d.busy;
+    if(d.t!=='fan')d.sw.setAttribute('aria-checked',String(!!(st&&st.on)));else d.sw.classList.toggle('fire',!!d.fire);d.sw.disabled=!live||!st||!st.online||d.busy;
   }
   $('cnt').textContent=known?on+' bekapcsolva':'';
   $('alloff').disabled=!live||bulk||!DEV.some(d=>d.t!=='fan'&&d.state&&d.state.on);
@@ -347,6 +351,10 @@ $('ref').onclick=()=>refresh();
 
 async function toggle(d){
   if(!live||!d.state||!d.state.online||d.busy)return;
+  /* A szellőzők csak impulzust kapnak: bekapcsolás, a Shelly auto_off-ja 1 mp múlva kikapcsolja. */
+  if(d.t==='fan'){d.busy=true;d.fire=true;paint();
+    try{await api('/device/relay/control',{id:d.id,channel:d.ch,turn:'on'})}catch(e){setLive('bad',d.n+': '+e.message)}
+    d.busy=false;paint();setTimeout(()=>{d.fire=false;paint()},1200);setTimeout(refresh,2500);return}
   const want=!d.state.on;d.busy=true;paint();
   try{await api('/device/relay/control',{id:d.id,channel:d.ch,turn:want?'on':'off'});d.state.on=want;if(!want)d.state.p=0}
   catch(e){setLive('bad',d.n+': '+e.message)}
