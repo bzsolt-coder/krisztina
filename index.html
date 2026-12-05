@@ -42,6 +42,16 @@ button{cursor:pointer}button:hover{border-color:#666}button:disabled{opacity:.5;
 .k b{font-family:var(--disp);font-size:32px;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
 .k b small{font-size:18px;color:var(--mute)}
 .k i{font-style:normal;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button.k{text-align:left;min-height:0;font:inherit;color:inherit;cursor:pointer;justify-items:start}
+button.k:hover{border-color:#555}button.k:disabled{cursor:default;opacity:1}
+button.k em{font-style:normal;font-size:11px;color:var(--mute);border:1px solid #333;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:2px;font-family:var(--text);letter-spacing:0}
+#ov .profs{display:grid;gap:8px}
+#ov .profs button{display:flex;justify-content:space-between;align-items:center;min-height:48px;text-align:left}
+#ov .profs button.cur{background:var(--ink);color:#000;border-color:var(--ink)}
+#ov .profs button small{font-size:12px;opacity:.7}
+#ov .note{font-size:13px;color:var(--mute)}
+#ov .warn{font-size:13px;color:#e8c27a}
+#ov .okm{color:var(--up);font-size:14px}
 .up{color:var(--up)!important}.down{color:var(--down)!important}
 main{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:14px;min-height:0}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-height:0;display:flex;flex-direction:column}
@@ -110,7 +120,7 @@ h2{font-size:14px;letter-spacing:.03em}
 <section class="kpis" aria-label="Klíma és fogyasztás">
   <div class="k"><span>Bent · nappali</span><b id="tin">–</b><i id="tin2">BLU H&amp;T</i></div>
   <div class="k"><span>Kint</span><b id="tout">–</b><i id="tout2">BLU H&amp;T</i></div>
-  <div class="k"><span>Termosztát</span><b id="tset">–</b><i id="tset2">Wall Display XL</i></div>
+  <button class="k" id="thk" type="button" disabled aria-label="Termosztát és fűtési profil"><span>Termosztát<em id="tprof">profil</em></span><b id="tset">–</b><i id="tset2">Wall Display XL</i></button>
   <div class="k"><span>Fogyasztás most</span><b id="pw">–</b><i id="pw2">mért körök összesen</i></div>
 </section>
 
@@ -309,6 +319,9 @@ function apply(data){
   const heating=bs?!!bs.output:th?!!th.output:null;
   const t2=$('tset2');t2.className='';
   t2.textContent=!th?'nincs adat':!th.enable?'kikapcsolva':heating?'kazán fűt':'kazán áll';if(th&&th.enable&&heating)t2.className='up';
+  const wd=S[WD]||{};TH.th=th||null;TH.relay=wd['switch:0']?!!wd['switch:0'].output:null;
+  TH.pname=th&&th.schedules&&th.schedules.profile_name||null;$('tprof').textContent=TH.pname||'profil';$('thk').disabled=!live;
+  if($('pv'))profView();
   BOILER.g.setAttribute('class','dev ro'+(heating?' heat':''));
   $('pw').innerHTML=hasPw?Math.round(pw)+'<small> W</small>':'–';
   paint()}
@@ -340,6 +353,33 @@ $('alloff').onclick=async()=>{const b=$('alloff');
   if(bad.length)setLive('bad','Nem kapcsolt le: '+bad.join(', '));
   await sleep(1500);if(live){await refresh();if(bad.length)setLive('bad','Nem kapcsolt le: '+bad.join(', '));timer=setInterval(refresh,6000)}paint();return;
   setTimeout(refresh,1200)};
+
+/* ---------- fűtési profil (iPad): a Shelly Cloud csak relét kapcsol, ezért a kijelző saját reléje a jelzés.
+   A kijelzőn beállított webhookok: relé BE = Hosszú távollét, relé KI = General (az asztali app állította be). ---------- */
+const TH={th:null,relay:null,pname:null,busy:false,msg:'',msgK:''};
+const PROFS=[{name:'General',on:false},{name:'Hosszú távollét',on:true}];
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const same=(a,b)=>!!a&&!!b&&a.trim().toLowerCase()===b.trim().toLowerCase();
+function openProfiles(){overlay('<h3>Fűtési profil</h3><div id="pv"></div><div class="acts"><button type="button" id="pc">Bezárás</button></div>');$('pc').onclick=()=>overlay('');profView()}
+$('thk').onclick=openProfiles;
+function profView(){
+  const v=$('pv');if(!v)return;const th=TH.th;
+  let h='<p>Most: <b>'+esc(TH.pname||'ismeretlen')+'</b>'+(th&&typeof th.target_C==='number'?' · cél '+fmt1(th.target_C)+' °C':'')+(th&&typeof th.current_C==='number'?' · bent '+fmt1(th.current_C)+' °C':'')+'</p>';
+  h+='<div class="profs">'+PROFS.map((p,i)=>{const cur=same(p.name,TH.pname);return '<button type="button" data-i="'+i+'"'+(cur?' class="cur" aria-current="true"':'')+(TH.busy?' disabled':'')+'><span>'+esc(p.name)+'</span><small>'+(cur?'aktív':'')+'</small></button>'}).join('')+'</div>';
+  h+='<p class="note">A váltás a Shelly Cloudon át, a kijelző reléjével megy, 10–30 másodperc.</p>';
+  if(TH.msg)h+='<p class="'+(TH.msgK||'note')+'">'+esc(TH.msg)+'</p>';
+  v.innerHTML=h;v.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>setProfile(PROFS[+b.dataset.i]))}
+function msg(t,k){TH.msg=t;TH.msgK=k||'note';profView()}
+async function setProfile(p){
+  if(TH.busy||same(p.name,TH.pname))return;TH.busy=true;msg('Váltás: '+p.name+'…');
+  try{
+    if(TH.relay===p.on){await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'off':'on'});await sleep(4000)}
+    await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'on':'off'});
+    msg('Elküldve, várom a kijelző visszajelzését…');
+    let ok=false;const end=Date.now()+40000;while(Date.now()<end){await sleep(5000);await refresh();if(same(p.name,TH.pname)){ok=true;break}}
+    msg(ok?'Kész: '+p.name+' az aktív profil.':'A relé átkapcsolt, de a kijelző 40 mp alatt nem jelezte a váltást. Nézd meg kicsit később.',ok?'okm':'err')}
+  catch(e){msg(e.message,'err')}
+  TH.busy=false;profView()}
 
 /* ---------- átfedő panel: telepítés, engedély, kulcs ---------- */
 function overlay(html){$('ovbox').innerHTML=html;$('ov').hidden=!html}
