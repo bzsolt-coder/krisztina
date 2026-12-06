@@ -341,6 +341,13 @@ function paint(){
 paint();
 
 /* ---------- ablak méretezése: a 4:3-as felület mindig kifér ---------- */
+/* ---------- frissítés-ellenőrzés: a GitHub Pages 10 percig gyorsítótáraz, a főképernyős app még tovább;
+   indításkor és visszatéréskor megnézzük a legfrissebb verziót, és ha újabb van, újratöltünk ---------- */
+const BUILD='2026-12-06-2250';
+function checkUpdate(){fetch(location.pathname+'?nc='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
+  const m=/const BUILD='([^']+)'/.exec(t);if(m&&m[1]!==BUILD)location.replace(location.pathname+'?v='+m[1])}).catch(()=>{})}
+checkUpdate();document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
+
 /* álló telefonon (keskeny, magas ablak) nem skálázunk, hanem egymás alá rendezünk */
 function fit(){const vw=window.innerWidth,vh=window.innerHeight,ph=vw<700&&vh>vw;
   document.documentElement.classList.toggle('phone',ph);
@@ -498,18 +505,28 @@ function histChart(){
 function drawHist(pts,r,out){
   const v=$('hcv'),ok=pts.filter(p=>p.ok),oo=(out||[]).filter(p=>p.ok);
   if(!ok.length){v.innerHTML='<p class="note">Erre az időszakra nincs adat.</p>';return}
-  const W=700,HH=220,L=34,R=8,T=10,B=24,day=r==='720';
+  const W=700,L=34,R=8,T=10,B=24,day=r==='720';
   const lo=Math.min(...ok.map(p=>p.lo)),hi=Math.max(...ok.map(p=>p.hi));
   const olo=oo.length?Math.min(...oo.map(p=>p.lo)):null,ohi=oo.length?Math.max(...oo.map(p=>p.hi)):null;
-  const d0=Math.floor(Math.min(lo-.5,18,oo.length?olo-.5:99)),d1=Math.ceil(Math.max(hi+.5,24,oo.length?ohi+.5:-99));
+  /* tört tengely: a benti sáv a korábbi léptékben (166 px), alatta külön a kinti; köztük rövid szünet */
+  let u0=Math.floor(Math.min(lo-.5,18)),u1=Math.ceil(Math.max(hi+.5,24)),k=166/(u1-u0);
+  let l0=null,l1=null,k2=k,GAP=0,split=false;
+  if(oo.length){l0=Math.floor(olo-.5);l1=Math.ceil(ohi+.5);
+    if(l1>=u0-3){u0=Math.min(u0,l0);u1=Math.max(u1,l1);k=Math.min(k,300/(u1-u0))}else{split=true;GAP=28;k2=Math.min(k,150/(l1-l0))}}
+  const d0=u0,d1=u1;
+  const UH=k*(u1-u0),LH=split?k2*(l1-l0):0,HH=Math.round(T+UH+GAP+LH+B);
+  const Y=c=>c>=u0||!split?T+k*(u1-c):c<=l1?T+UH+GAP+k2*(l1-c):T+UH+GAP*(u0-c)/(u0-l1);
   const H=3600000,t1=Date.now(),t0=t1-(+r)*H;
-  const X=t=>L+(W-L-R)*Math.max(0,Math.min(1,(t+(day?12*H:H/2)-t0)/(t1-t0))),Y=c=>T+(HH-T-B)*(d1-c)/(d1-d0);
-  const off=c=>Math.max(0,Math.min(1,(d1-c)/(d1-d0))).toFixed(4);
-  const grad='<linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="'+Y(d1)+'" y2="'+Y(d0)+'">'+
+  const X=t=>L+(W-L-R)*Math.max(0,Math.min(1,(t+(day?12*H:H/2)-t0)/(t1-t0)));
+  const off=c=>Math.max(0,Math.min(1,(u1-c)/(u1-u0))).toFixed(4);
+  const grad='<linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="'+Y(u1)+'" y2="'+Y(u0)+'">'+
     '<stop offset="0" stop-color="#ff4d3d"/><stop offset="'+off(23)+'" stop-color="#ff4d3d"/><stop offset="'+off(22)+'" stop-color="#ffc93c"/>'+
     '<stop offset="'+off(20)+'" stop-color="#ffc93c"/><stop offset="'+off(19)+'" stop-color="#3d9bff"/><stop offset="1" stop-color="#3d9bff"/></linearGradient>';
-  let g='';const gs=d1-d0>14?5:2;
-  for(let c=Math.ceil(d0/gs)*gs;c<=d1;c+=gs)g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(c)+'" y2="'+Y(c)+'" stroke="'+(c===0?'#333':'#1e1e1e')+'"/><text x="'+(L-6)+'" y="'+(Y(c)+4)+'" text-anchor="end">'+(c<0?'−'+(-c):c)+'°</text>';
+  let g='';
+  const grid=(a,b2,st)=>{for(let c=Math.ceil(a/st)*st;c<=b2;c+=st)g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(c)+'" y2="'+Y(c)+'" stroke="'+(c===0?'#333':'#1e1e1e')+'"/><text x="'+(L-6)+'" y="'+(Y(c)+4)+'" text-anchor="end">'+(c<0?'−'+(-c):c)+'°</text>'};
+  if(split){grid(u0,u1,2);grid(l0,l1,l1-l0>12?5:2);
+    const ym=T+UH+GAP/2;g+='<path d="M'+(L-5)+' '+(ym-2)+'l10 -5M'+(L-5)+' '+(ym+5)+'l10 -5" stroke="#555" stroke-width="1.5"/><line x1="'+(L+8)+'" x2="'+(W-R)+'" y1="'+ym+'" y2="'+ym+'" stroke="#1a1a1a" stroke-dasharray="2 6"/>'}
+  else grid(d0,d1,d1-d0>14?5:2);
   g+=[20,22].map(c=>'<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(c)+'" y2="'+Y(c)+'" stroke="#ffc93c" stroke-opacity=".35" stroke-dasharray="4 5"/>').join('');
   const step=r==='24'?3*H:r==='168'?24*H:5*24*H,lt=new Date(t0);
   if(r!=='24')lt.setHours(0,0,0,0);else lt.setMinutes(0,0,0);
@@ -518,19 +535,19 @@ function drawHist(pts,r,out){
     g+='<line x1="'+X(t-(day?12*H:H/2))+'" x2="'+X(t-(day?12*H:H/2))+'" y1="'+T+'" y2="'+(HH-B)+'" stroke="#161616"/><text x="'+X(t-(day?12*H:H/2))+'" y="'+(HH-6)+'" text-anchor="middle">'+lab+'</text>'}
   // szakaszok: adathiány vagy 2 intervallumnál nagyobb rés megszakítja a vonalat
   const gap=day?36*H:2.5*H;
-  const split=a=>{const segs=[];let cur=[];a.forEach(p=>{if(!p.ok||(cur.length&&p.t-cur[cur.length-1].t>gap)){if(cur.length)segs.push(cur);cur=[]}if(p.ok)cur.push(p)});if(cur.length)segs.push(cur);return segs};
+  const segs=a=>{const segs=[];let cur=[];a.forEach(p=>{if(!p.ok||(cur.length&&p.t-cur[cur.length-1].t>gap)){if(cur.length)segs.push(cur);cur=[]}if(p.ok)cur.push(p)});if(cur.length)segs.push(cur);return segs};
   const path=(sg,k)=>sg.map((p,i)=>(i?'L':'M')+X(p.t).toFixed(1)+' '+Y(p[k]).toFixed(1)).join('');
   const band=sg=>path(sg,'hi')+sg.slice().reverse().map(p=>'L'+X(p.t).toFixed(1)+' '+Y(p.lo).toFixed(1)).join('')+'Z';
   let s='';const OC='#c9d3dc';
   // kint: szürkéskék vonal (napi nézetben halvány sáv is), a benti görbe alatt
-  for(const sg of split(out||[])){
+  for(const sg of segs(out||[])){
     if(day)s+='<path d="'+band(sg)+'" fill="'+OC+'" fill-opacity=".10"/>';
     s+='<path d="'+path(sg,'v')+'" fill="none" stroke="'+OC+'" stroke-opacity=".8" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round"/>';
     if(sg.length===1)s+='<circle cx="'+X(sg[0].t)+'" cy="'+Y(sg[0].v)+'" r="3" fill="'+OC+'"/>'}
-  for(const sg of split(pts)){
+  for(const sg of segs(pts)){
     const line=path(sg,'v');
     if(day)s+='<path d="'+band(sg)+'" fill="url(#tg)" fill-opacity=".35"/>';
-    else{const yb=Y(Math.max(d0,Math.floor(lo)-2)).toFixed(1);s+='<path d="'+line+'L'+X(sg[sg.length-1].t).toFixed(1)+' '+yb+'L'+X(sg[0].t).toFixed(1)+' '+yb+'Z" fill="url(#tg)" fill-opacity=".16"/>'}
+    else{const yb=Y(Math.max(u0,Math.floor(lo)-2)).toFixed(1);s+='<path d="'+line+'L'+X(sg[sg.length-1].t).toFixed(1)+' '+yb+'L'+X(sg[0].t).toFixed(1)+' '+yb+'Z" fill="url(#tg)" fill-opacity=".16"/>'}
     s+='<path d="'+line+'" fill="none" stroke="url(#tg)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
     if(sg.length===1)s+='<circle cx="'+X(sg[0].t)+'" cy="'+Y(sg[0].v)+'" r="3" fill="url(#tg)"/>'}
   const lg='<g transform="translate('+(W-R-150)+' '+(T+4)+')"><rect x="-8" y="-2" width="150" height="20" rx="4" fill="#0b0b0b" fill-opacity=".85"/>'+
