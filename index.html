@@ -471,40 +471,45 @@ const p2=n=>String(n).padStart(2,'0');
 const utcStr=ms=>{const d=new Date(ms);return d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate())+' '+p2(d.getUTCHours())+':00:00'};
 const toPts=h=>(h||[]).map(x=>({t:Date.parse(String(x.datetime).replace(' ','T')+'Z'),lo:x.min_temperature,hi:x.max_temperature,ok:x.available!==false&&typeof x.min_temperature==='number'&&typeof x.max_temperature==='number'}))
   .filter(p=>!isNaN(p.t)).map(p=>(p.v=p.ok?(p.lo+p.hi)/2:null,p));
-async function loadHist(r){
-  const c=HIST[r];if(c&&Date.now()-c.at<300000)return c.pts;
+async function loadSeries(id,r){
   const H=3600000,now=Date.now();let pts=[];
-  const q=async(from,to)=>toPts(((await api('/statistics/sensor/values',{id:HT_IN,date_range:'custom',date_from:utcStr(from),date_to:utcStr(to)}))||{}).history);
-  if(r==='24')pts=toPts(((await api('/statistics/sensor/values',{id:HT_IN,date_range:'day'}))||{}).history);
+  const q=async(from,to)=>toPts(((await api('/statistics/sensor/values',{id,date_range:'custom',date_from:utcStr(from),date_to:utcStr(to)}))||{}).history);
+  if(r==='24')pts=toPts(((await api('/statistics/sensor/values',{id,date_range:'day'}))||{}).history);
   else if(r==='168'){for(const i of [2,1,0])pts=pts.concat(await q(now-(i+1)*56*H,now-i*56*H))}
   else pts=await q(now-30*24*H,now);
-  const m=new Map();pts.forEach(p=>m.set(p.t,p));pts=[...m.values()].sort((a,b)=>a.t-b.t);
-  HIST[r]={at:Date.now(),pts};if(pts.some(p=>p.ok))HSTORE.set(r,HIST[r]);return pts}
+  const m=new Map();pts.forEach(p=>m.set(p.t,p));return [...m.values()].sort((a,b)=>a.t-b.t)}
+/* bent (nappali) és kint; a kinti hiba nem akadályozza a benti görbét */
+async function loadHist(r){
+  const c=HIST[r];if(c&&Date.now()-c.at<300000)return c;
+  const pts=await loadSeries(HT_IN,r);let out=[];
+  try{out=await loadSeries(HT_OUT,r)}catch(e){out=(c&&c.out)||[]}
+  HIST[r]={at:Date.now(),pts,out};if(pts.some(p=>p.ok))HSTORE.set(r,HIST[r]);return HIST[r]}
 function histChart(){
   const h=$('hc');if(!h)return;
-  h.innerHTML='<div class="hct"><b>Hőmérséklet · nappali</b><span class="note" id="hcf" style="margin-right:auto"></span><div class="seg">'+[['168','168 óra'],['720','1 hónap']].map(([k,l])=>'<button type="button" data-r="'+k+'" aria-pressed="'+(k===hRange)+'">'+l+'</button>').join('')+
+  h.innerHTML='<div class="hct"><b>Hőmérséklet · bent és kint</b><span class="note" id="hcf" style="margin-right:auto"></span><div class="seg">'+[['168','168 óra'],['720','1 hónap']].map(([k,l])=>'<button type="button" data-r="'+k+'" aria-pressed="'+(k===hRange)+'">'+l+'</button>').join('')+
     '</div></div><div class="hcv" id="hcv"><p class="note">Betöltés…</p></div><p class="note" id="hcs">&nbsp;</p>';
   h.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{hRange=b.dataset.r;histChart()});
   const r=hRange;let done=false,old=null;
-  const showOld=c=>{if(done||!c||!c.pts||!c.pts.some(p=>p.ok)||r!==hRange||!$('hcv'))return;old=c;drawHist(c.pts,r);$('hcf').textContent='mentett · '+hStamp(c.at)+' · frissítés…'};
+  const showOld=c=>{if(done||!c||!c.pts||!c.pts.some(p=>p.ok)||r!==hRange||!$('hcv'))return;old=c;drawHist(c.pts,r,c.out);$('hcf').textContent='mentett · '+hStamp(c.at)+' · frissítés…'};
   if(!(HIST[r]&&Date.now()-HIST[r].at<300000)){if(HIST[r])showOld(HIST[r]);else HSTORE.get(r).then(showOld)}
-  loadHist(r).then(p=>{done=true;if(r===hRange&&$('hcv')){drawHist(p,r);$('hcf').textContent=''}}).catch(e=>{done=true;if(!$('hcv')||r!==hRange)return;
+  loadHist(r).then(c=>{done=true;if(r===hRange&&$('hcv')){drawHist(c.pts,r,c.out);$('hcf').textContent=''}}).catch(e=>{done=true;if(!$('hcv')||r!==hRange)return;
     if(old)$('hcf').textContent='mentett · '+hStamp(old.at)+' · frissítés sikertelen';
     else $('hcv').innerHTML='<p class="err">Nem sikerült betölteni: '+esc(e.message)+'</p>'})}
-function drawHist(pts,r){
-  const v=$('hcv'),ok=pts.filter(p=>p.ok);
+function drawHist(pts,r,out){
+  const v=$('hcv'),ok=pts.filter(p=>p.ok),oo=(out||[]).filter(p=>p.ok);
   if(!ok.length){v.innerHTML='<p class="note">Erre az időszakra nincs adat.</p>';return}
-  const W=700,HH=200,L=34,R=8,T=10,B=24,day=r==='720';
+  const W=700,HH=220,L=34,R=8,T=10,B=24,day=r==='720';
   const lo=Math.min(...ok.map(p=>p.lo)),hi=Math.max(...ok.map(p=>p.hi));
-  const d0=Math.floor(Math.min(lo-.5,18)),d1=Math.ceil(Math.max(hi+.5,24));
+  const olo=oo.length?Math.min(...oo.map(p=>p.lo)):null,ohi=oo.length?Math.max(...oo.map(p=>p.hi)):null;
+  const d0=Math.floor(Math.min(lo-.5,18,oo.length?olo-.5:99)),d1=Math.ceil(Math.max(hi+.5,24,oo.length?ohi+.5:-99));
   const H=3600000,t1=Date.now(),t0=t1-(+r)*H;
   const X=t=>L+(W-L-R)*Math.max(0,Math.min(1,(t+(day?12*H:H/2)-t0)/(t1-t0))),Y=c=>T+(HH-T-B)*(d1-c)/(d1-d0);
   const off=c=>Math.max(0,Math.min(1,(d1-c)/(d1-d0))).toFixed(4);
   const grad='<linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="'+Y(d1)+'" y2="'+Y(d0)+'">'+
     '<stop offset="0" stop-color="#ff4d3d"/><stop offset="'+off(23)+'" stop-color="#ff4d3d"/><stop offset="'+off(22)+'" stop-color="#ffc93c"/>'+
     '<stop offset="'+off(20)+'" stop-color="#ffc93c"/><stop offset="'+off(19)+'" stop-color="#3d9bff"/><stop offset="1" stop-color="#3d9bff"/></linearGradient>';
-  let g='';
-  for(let c=Math.ceil(d0/2)*2;c<=d1;c+=2)g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(c)+'" y2="'+Y(c)+'" stroke="#1e1e1e"/><text x="'+(L-6)+'" y="'+(Y(c)+4)+'" text-anchor="end">'+c+'°</text>';
+  let g='';const gs=d1-d0>14?5:2;
+  for(let c=Math.ceil(d0/gs)*gs;c<=d1;c+=gs)g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(c)+'" y2="'+Y(c)+'" stroke="'+(c===0?'#333':'#1e1e1e')+'"/><text x="'+(L-6)+'" y="'+(Y(c)+4)+'" text-anchor="end">'+(c<0?'−'+(-c):c)+'°</text>';
   g+=[20,22].map(c=>'<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(c)+'" y2="'+Y(c)+'" stroke="#ffc93c" stroke-opacity=".35" stroke-dasharray="4 5"/>').join('');
   const step=r==='24'?3*H:r==='168'?24*H:5*24*H,lt=new Date(t0);
   if(r!=='24')lt.setHours(0,0,0,0);else lt.setMinutes(0,0,0);
@@ -512,26 +517,37 @@ function drawHist(pts,r){
     const lab=r==='24'?p2(d.getHours())+':00':r==='168'?d.toLocaleDateString('hu-HU',{weekday:'short'})+' '+d.getDate()+'.':p2(d.getMonth()+1)+'.'+p2(d.getDate())+'.';
     g+='<line x1="'+X(t-(day?12*H:H/2))+'" x2="'+X(t-(day?12*H:H/2))+'" y1="'+T+'" y2="'+(HH-B)+'" stroke="#161616"/><text x="'+X(t-(day?12*H:H/2))+'" y="'+(HH-6)+'" text-anchor="middle">'+lab+'</text>'}
   // szakaszok: adathiány vagy 2 intervallumnál nagyobb rés megszakítja a vonalat
-  const segs=[];let cur=[];const gap=day?36*H:2.5*H;
-  pts.forEach((p,i)=>{if(!p.ok||(cur.length&&p.t-cur[cur.length-1].t>gap)){if(cur.length)segs.push(cur);cur=[]}if(p.ok)cur.push(p)});if(cur.length)segs.push(cur);
-  let s='';
-  for(const sg of segs){
-    const line=sg.map((p,i)=>(i?'L':'M')+X(p.t).toFixed(1)+' '+Y(p.v).toFixed(1)).join('');
-    if(day){const band=sg.map((p,i)=>(i?'L':'M')+X(p.t).toFixed(1)+' '+Y(p.hi).toFixed(1)).join('')+sg.slice().reverse().map(p=>'L'+X(p.t).toFixed(1)+' '+Y(p.lo).toFixed(1)).join('')+'Z';
-      s+='<path d="'+band+'" fill="url(#tg)" fill-opacity=".35"/>'}
-    else s+='<path d="'+line+'L'+X(sg[sg.length-1].t).toFixed(1)+' '+(HH-B)+'L'+X(sg[0].t).toFixed(1)+' '+(HH-B)+'Z" fill="url(#tg)" fill-opacity=".16"/>';
+  const gap=day?36*H:2.5*H;
+  const split=a=>{const segs=[];let cur=[];a.forEach(p=>{if(!p.ok||(cur.length&&p.t-cur[cur.length-1].t>gap)){if(cur.length)segs.push(cur);cur=[]}if(p.ok)cur.push(p)});if(cur.length)segs.push(cur);return segs};
+  const path=(sg,k)=>sg.map((p,i)=>(i?'L':'M')+X(p.t).toFixed(1)+' '+Y(p[k]).toFixed(1)).join('');
+  const band=sg=>path(sg,'hi')+sg.slice().reverse().map(p=>'L'+X(p.t).toFixed(1)+' '+Y(p.lo).toFixed(1)).join('')+'Z';
+  let s='';const OC='#c9d3dc';
+  // kint: szürkéskék vonal (napi nézetben halvány sáv is), a benti görbe alatt
+  for(const sg of split(out||[])){
+    if(day)s+='<path d="'+band(sg)+'" fill="'+OC+'" fill-opacity=".10"/>';
+    s+='<path d="'+path(sg,'v')+'" fill="none" stroke="'+OC+'" stroke-opacity=".8" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round"/>';
+    if(sg.length===1)s+='<circle cx="'+X(sg[0].t)+'" cy="'+Y(sg[0].v)+'" r="3" fill="'+OC+'"/>'}
+  for(const sg of split(pts)){
+    const line=path(sg,'v');
+    if(day)s+='<path d="'+band(sg)+'" fill="url(#tg)" fill-opacity=".35"/>';
+    else{const yb=Y(Math.max(d0,Math.floor(lo)-2)).toFixed(1);s+='<path d="'+line+'L'+X(sg[sg.length-1].t).toFixed(1)+' '+yb+'L'+X(sg[0].t).toFixed(1)+' '+yb+'Z" fill="url(#tg)" fill-opacity=".16"/>'}
     s+='<path d="'+line+'" fill="none" stroke="url(#tg)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
     if(sg.length===1)s+='<circle cx="'+X(sg[0].t)+'" cy="'+Y(sg[0].v)+'" r="3" fill="url(#tg)"/>'}
-  v.innerHTML='<svg viewBox="0 0 '+W+' '+HH+'" width="100%" role="img" aria-label="Nappali hőmérséklet, '+(r==='720'?'elmúlt hónap':'elmúlt '+r+' óra')+'"><defs>'+grad+'</defs>'+g+s+
+  const lg='<g transform="translate('+(W-R-150)+' '+(T+4)+')"><rect x="-8" y="-2" width="150" height="20" rx="4" fill="#0b0b0b" fill-opacity=".85"/>'+
+    '<line x1="0" x2="18" y1="8" y2="8" stroke="#ffc93c" stroke-width="3"/><text x="24" y="12">bent</text>'+
+    '<line x1="72" x2="90" y1="8" y2="8" stroke="'+OC+'" stroke-width="2" stroke-dasharray="6 4"/><text x="96" y="12">kint</text></g>';
+  v.innerHTML='<svg viewBox="0 0 '+W+' '+HH+'" width="100%" role="img" aria-label="Nappali és kinti hőmérséklet, '+(r==='720'?'elmúlt hónap':'elmúlt '+r+' óra')+'"><defs>'+grad+'</defs>'+g+s+lg+
     '<line id="hcx" y1="'+T+'" y2="'+(HH-B)+'" stroke="#888" stroke-width="1" visibility="hidden"/><rect x="'+L+'" y="'+T+'" width="'+(W-L-R)+'" height="'+(HH-T-B)+'" fill="transparent" id="hcr"/></svg>';
-  const sum='Legalacsonyabb '+fmt1(lo)+' °C · legmagasabb '+fmt1(hi)+' °C'+(day?' · napi alsó–felső sáv':'');
+  const sum='Bent '+fmt1(lo)+'–'+fmt1(hi)+' °C'+(oo.length?' · kint '+fmt1(olo)+'–'+fmt1(ohi)+' °C':' · kinti adat nincs')+(day?' · napi alsó–felső sáv':'');
   $('hcs').textContent=sum;
+  const om=new Map(oo.map(p=>[p.t,p]));
+  const val=p=>p?(day?fmt1(p.lo)+'–'+fmt1(p.hi):fmt1(p.v))+' °C':'–';
   const rc=$('hcr'),cx=$('hcx'),sv=v.querySelector('svg');
   rc.onpointermove=e=>{const b=sv.getBoundingClientRect(),x=(e.clientX-b.left)*W/b.width;let best=null,bd=1e9;
     ok.forEach(p=>{const d=Math.abs(X(p.t)-x);if(d<bd){bd=d;best=p}});if(!best)return;
     cx.setAttribute('x1',X(best.t));cx.setAttribute('x2',X(best.t));cx.setAttribute('visibility','visible');
-    const d=new Date(best.t);$('hcs').textContent=(day?d.toLocaleDateString('hu-HU',{month:'long',day:'numeric',weekday:'short'})+': '+fmt1(best.lo)+'–'+fmt1(best.hi)+' °C':
-      d.toLocaleString('hu-HU',{weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+': '+fmt1(best.v)+' °C')};
+    const d=new Date(best.t);$('hcs').textContent=(day?d.toLocaleDateString('hu-HU',{month:'long',day:'numeric',weekday:'short'}):
+      d.toLocaleString('hu-HU',{weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}))+': bent '+val(best)+' · kint '+val(om.get(best.t))};
   rc.onpointerleave=()=>{cx.setAttribute('visibility','hidden');$('hcs').textContent=sum}}
 
 /* ---------- átfedő panel: telepítés, engedély, kulcs ---------- */
