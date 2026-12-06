@@ -122,6 +122,39 @@ h2{font-size:14px;letter-spacing:.03em}
 #ov .err{color:var(--down);font-size:14px}
 #ov .acts{display:flex;gap:8px;flex-wrap:wrap}
 #ov button.pri{background:var(--ink);color:#000;border-color:var(--ink)}
+/* ---------- telefon (álló iPhone): egymás alatti, görgethető elrendezés ---------- */
+html.phone,html.phone body{height:auto;min-height:100%}
+html.phone body{overflow-x:hidden;overflow-y:auto;padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px));padding-bottom:max(16px,env(safe-area-inset-bottom,0px))}
+html.phone #fit{height:auto}
+html.phone #stage{position:static;width:auto;height:auto;transform:none!important;display:flex;flex-direction:column;gap:12px;padding:10px 0 8px}
+html.phone header{flex-wrap:wrap;gap:8px 12px}
+html.phone header h1{font-size:19px}
+html.phone header h1 small{font-size:13px;margin-left:8px}
+html.phone .ctl{margin-left:0;width:100%;justify-content:space-between;flex-wrap:wrap}
+html.phone .ctl button{min-height:36px;padding:0 12px;font-size:14px}
+html.phone .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+html.phone .k{padding:10px 12px;gap:2px}
+html.phone .k span{font-size:11px}
+html.phone .k b{font-size:24px}
+html.phone .k i{font-size:12px}
+html.phone main{display:flex;flex-direction:column;gap:12px}
+html.phone .card{padding:12px}
+html.phone .card>.hd{flex-wrap:wrap}
+html.phone .plan{flex:none;aspect-ratio:1296/920}
+html.phone .dev text{display:none}
+html.phone .room{font-size:24px}
+html.phone .swm-t{display:none}
+html.phone .list{overflow:visible}
+html.phone .row{font-size:16px;padding:7px 0}
+html.phone .sw{width:56px;height:32px;min-height:32px}
+html.phone .sw::after{width:24px;height:24px}
+html.phone .sw[aria-checked=true]::after{left:27px}
+html.phone .pb{height:32px;min-height:32px}
+html.phone #ov{position:fixed;inset:0;border-radius:0;z-index:20;padding:max(12px,env(safe-area-inset-top,0px)) 10px max(12px,env(safe-area-inset-bottom,0px));overflow:auto}
+html.phone #ov .box{width:100%;padding:16px}
+html.phone #ov .box:has(#hc){width:100%;max-height:none;padding:14px}
+html.phone #hc .hct{flex-wrap:wrap}
+html.phone #hc .hcv{min-height:120px}
 </style>
 
 <div id="fit"><div id="stage">
@@ -308,8 +341,13 @@ function paint(){
 paint();
 
 /* ---------- ablak méretezése: a 4:3-as felület mindig kifér ---------- */
-function fit(){const f=$('fit'),W=f.clientWidth,H=f.clientHeight,s=Math.min(W/1180,H/820);
+/* álló telefonon (keskeny, magas ablak) nem skálázunk, hanem egymás alá rendezünk */
+function fit(){const vw=window.innerWidth,vh=window.innerHeight,ph=vw<700&&vh>vw;
+  document.documentElement.classList.toggle('phone',ph);
+  if(ph){$('stage').style.transform='';return}
+  const f=$('fit'),W=f.clientWidth,H=f.clientHeight,s=Math.min(W/1180,H/820);
   $('stage').style.transform='scale('+s+') translate(-50%,-50%)'}
+addEventListener('resize',fit);addEventListener('orientationchange',()=>setTimeout(fit,200));
 new ResizeObserver(fit).observe($('fit'));fit();
 
 /* ---------- Shelly Cloud elérés közvetlenül a böngészőből ---------- */
@@ -499,7 +537,7 @@ function drawHist(pts,r){
 /* ---------- átfedő panel: telepítés, engedély, kulcs ---------- */
 function overlay(html){$('ovbox').innerHTML=html;$('ov').hidden=!html}
 function askKey(err){
-  overlay('<h3>Shelly Cloud kulcs</h3><p>A kulcsot a control.shelly.cloud oldalon találod: Beállítások › Otthon (Home) › Cloud Key. Csak ezen az iPaden, a Safari tárolójában lesz elmentve.</p>'+
+  overlay('<h3>Shelly Cloud kulcs</h3><p>A kulcsot a control.shelly.cloud oldalon találod: Beállítások › Otthon (Home) › Cloud Key. Csak ezen a készüléken, a Safari tárolójában lesz elmentve.</p>'+
    '<form id="kf"><label for="kk">Hitelesítési kulcs</label><input id="kk" type="password" autocomplete="off" required>'+
    '<label for="ks">Szerver</label><input id="ks" type="url" required><div class="err" id="ke"></div>'+
    '<div class="acts"><button class="pri" type="submit" id="kb">Mentés és csatlakozás</button>'+(cfg?'<button type="button" id="kx">Mégse</button>':'')+'</div></form>');
