@@ -52,6 +52,18 @@ button.k em{font-style:normal;font-size:11px;color:var(--mute);border:1px solid 
 #ov .note{font-size:13px;color:var(--mute)}
 #ov .warn{font-size:13px;color:#e8c27a}
 #ov .okm{color:var(--up);font-size:14px}
+#sp{display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#0f0f0f}
+#sp .spt{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+#sp .spt b{font:900 13px var(--disp);text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+#sp .spt span{font-size:13px;color:var(--mute)}
+#sp .spr{display:flex;align-items:center;gap:10px}
+#sp .spr .st{width:56px;min-height:56px;font:900 26px var(--disp);padding:0}
+#sp .spv{flex:1;text-align:center;font:900 40px var(--disp);font-variant-numeric:tabular-nums;white-space:nowrap}
+#sp .spv small{font-size:20px;color:var(--mute)}
+#sp .spv.chg{color:#e8c27a}
+#sp .go{min-height:56px;padding:0 18px;background:var(--ink);color:#000;border-color:var(--ink);font-weight:700}
+#sp .go:disabled{background:#111;color:var(--ink);border-color:#333}
+#sp p{margin:0}
 #ov .box:has(#hc){width:min(760px,96%);max-height:calc(100% - 16px);overflow:auto;gap:10px;padding:18px 22px}
 #hc{display:grid;gap:6px}
 #hc .hct{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -343,7 +355,7 @@ paint();
 /* ---------- ablak méretezése: a 4:3-as felület mindig kifér ---------- */
 /* ---------- frissítés-ellenőrzés: a GitHub Pages 10 percig gyorsítótáraz, a főképernyős app még tovább;
    indításkor és visszatéréskor megnézzük a legfrissebb verziót, és ha újabb van, újratöltünk ---------- */
-const BUILD='2026-12-06-2250';
+const BUILD='2026-12-18-2100';
 function checkUpdate(){fetch(location.pathname+'?nc='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
   const m=/const BUILD='([^']+)'/.exec(t);if(m&&m[1]!==BUILD)location.replace(location.pathname+'?v='+m[1])}).catch(()=>{})}
 checkUpdate();document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
@@ -399,7 +411,7 @@ function apply(data){
   t2.textContent=!th?'nincs adat':!th.enable?'kikapcsolva':heating?'kazán fűt':'kazán áll';if(th&&th.enable&&heating)t2.className='up';
   const wd=S[WD]||{};TH.th=th||null;TH.relay=wd['switch:0']?!!wd['switch:0'].output:null;
   TH.pname=th&&th.schedules&&th.schedules.profile_name||null;$('tprof').textContent=TH.pname||'profil';$('thk').disabled=!live;
-  if($('pv'))profView();
+  if($('pv'))profView();if($('sp'))spView();
   BOILER.g.setAttribute('class','dev ro'+(heating?' heat':''));
   $('pw').innerHTML=hasPw?Math.round(pw)+'<small> W</small>':'–';
   paint()}
@@ -443,7 +455,7 @@ const PROFS=[{name:'General',on:false},{name:'Hosszú távollét',on:true}];
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
 const same=(a,b)=>!!a&&!!b&&norm(a)===norm(b);
-function openProfiles(){overlay('<h3>Fűtési profil</h3><div id="hc"></div><div id="pv"></div><div class="acts"><button type="button" id="pc">Bezárás</button></div>');$('pc').onclick=()=>overlay('');profView();histChart()}
+function openProfiles(){SP.want=null;SP.msg='';overlay('<h3>Termosztát</h3><div id="sp"></div><div id="hc"></div><div id="pv"></div><div class="acts"><button type="button" id="pc">Bezárás</button></div>');$('pc').onclick=()=>overlay('');spView();profView();histChart()}
 $('thk').onclick=openProfiles;
 function profView(){
   const v=$('pv');if(!v)return;const th=TH.th;
@@ -463,6 +475,50 @@ async function setProfile(p){
     msg(ok?'Kész: '+p.name+' az aktív profil.':'A relé átkapcsolt, de a kijelző 60 mp alatt nem jelezte a váltást. Nézd meg kicsit később.',ok?'okm':'err')}
   catch(e){msg(e.message,'err')}
   TH.busy=false;profView()}
+
+/* ---------- kívánt hőmérséklet: a Shelly Cloud termosztátot nem tud állítani, csak relét.
+   Ezért a kijelző saját reléjét a MOSTANI állapotára küldjük, toggle_after = 1000 + 10×cél mp-cel (21,5 °C → 1215).
+   A kazán Shelly 1 Gen4 „krisztina-profil” szkriptje ezt felismeri, törli az időzítőt (a relé, így a profil sem változik),
+   és a kijelzőn beállítja a célhőmérsékletet. A kézi érték a menetrend következő pontjáig érvényes. ---------- */
+const SP={want:null,busy:false,msg:'',msgK:''},SPMIN=15,SPMAX=26;
+function v2(path,body){
+  const run=async()=>{for(let i=0;;i++){const w=lastCall+(i?2500*i:1300)-Date.now();if(w>0)await sleep(w);lastCall=Date.now();
+    const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),12000);let r,t;
+    try{r=await fetch(cfg.server.replace(/\/+$/,'')+path+'?auth_key='+encodeURIComponent(cfg.key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctl.signal});t=await r.text()}
+    catch(e){throw new Error('Nem érem el a Shelly Cloudot. Van internet?')}finally{clearTimeout(to)}
+    if(r.ok)return t;
+    if((r.status===429||/max_req|limit/i.test(t))&&i<3)continue;
+    throw new Error(r.status===401||r.status===403?'A kulcs nem érvényes.':'A Shelly Cloud hibát jelzett ('+r.status+').')}};
+  const p=chain.then(run,run);chain=p.catch(()=>{});return p}
+const nextRule=th=>{const n=th&&th.schedules&&th.schedules.next;if(!n||typeof n.target_C!=='number')return null;
+  const m=/^\S+\s+(\d+)\s+(\d+)\s/.exec(n.timespec||'');return m?{at:p2(+m[2])+':'+p2(+m[1]),t:n.target_C}:null};
+function spView(){
+  const v=$('sp');if(!v)return;const th=TH.th,cur=th&&typeof th.target_C==='number'?th.target_C:null;
+  if(SP.want==null&&cur!=null)SP.want=cur;
+  const w=SP.want,ok=live&&cur!=null&&TH.relay!=null&&th.enable,chg=w!=null&&cur!=null&&w!==cur,nr=nextRule(th);
+  let h='<div class="spt"><b>Kívánt hőmérséklet</b><span>'+(cur!=null?'most '+fmt1(cur)+' °C':'')+(th&&typeof th.current_C==='number'?' · bent '+fmt1(th.current_C)+' °C':'')+'</span></div>';
+  h+='<div class="spr"><button type="button" class="st" id="spm" aria-label="Fél fokkal kevesebb"'+(!ok||SP.busy||w<=SPMIN?' disabled':'')+'>−</button>';
+  h+='<div class="spv'+(chg?' chg':'')+'" aria-live="polite">'+(w==null?'–':fmt1(w)+'<small> °C</small>')+'</div>';
+  h+='<button type="button" class="st" id="spp" aria-label="Fél fokkal több"'+(!ok||SP.busy||w>=SPMAX?' disabled':'')+'>+</button>';
+  h+='<button type="button" class="go" id="spg"'+(!ok||SP.busy||!chg?' disabled':'')+'>Beállít</button></div>';
+  if(th&&!th.enable)h+='<p class="warn">A termosztát ki van kapcsolva a kijelzőn.</p>';
+  else if(SP.msg)h+='<p class="'+(SP.msgK||'note')+'">'+esc(SP.msg)+'</p>';
+  else h+='<p class="note">'+(nr?'A menetrend '+nr.at+'-kor '+fmt1(nr.t)+' °C-ra állítja. ':'')+'A kézi érték a menetrend következő pontjáig marad. Beállítás 10–30 mp.</p>';
+  v.innerHTML=h;
+  const step=d=>{SP.want=Math.min(SPMAX,Math.max(SPMIN,Math.round(((SP.want??cur)+d)*2)/2));SP.msg='';spView()};
+  $('spm').onclick=()=>step(-.5);$('spp').onclick=()=>step(.5);$('spg').onclick=()=>setTarget(SP.want)}
+function spMsg(t,k){SP.msg=t;SP.msgK=k||'note';spView()}
+async function setTarget(T){
+  if(SP.busy||T==null)return;SP.busy=true;spMsg('Küldés: '+fmt1(T)+' °C…');
+  try{
+    await v2('/v2/devices/api/set/switch',{id:WD,channel:0,on:!!TH.relay,toggle_after:Math.round(1000+T*10)});
+    spMsg('Elküldve, várom a kijelző visszajelzését…');
+    let ok=false;const end=Date.now()+60000;
+    while(Date.now()<end){await sleep(5000);await refresh();const th=TH.th;if(th&&th.target_C===T){ok=true;break}}
+    if(ok){SP.want=T;spMsg('Kész: a kívánt hőmérséklet '+fmt1(T)+' °C.','okm')}
+    else spMsg('A kijelző 60 mp alatt nem jelezte az új értéket. Nézd meg kicsit később.','err')}
+  catch(e){spMsg(e.message,'err')}
+  SP.busy=false;spView()}
 
 /* ---------- hőmérséklet-napló (nappali BLU H&T, Shelly Cloud statisztika; a felhő UTC-ben ad órás vagy napi értéket) ---------- */
 const HIST={};let hRange='168';
