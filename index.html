@@ -64,6 +64,12 @@ button.k em{font-style:normal;font-size:11px;color:var(--mute);border:1px solid 
 #sp .go{min-height:56px;padding:0 18px;background:var(--ink);color:#000;border-color:var(--ink);font-weight:700}
 #sp .go:disabled{background:#111;color:var(--ink);border-color:#333}
 #sp p{margin:0}
+#sp .sph{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#sp .sph .seg{display:flex;gap:4px}
+#sp .sph .seg button{min-height:36px;font-size:13px;padding:0 12px}
+#sp .sph .seg button[aria-pressed=true]{background:var(--ink);color:#000;border-color:var(--ink)}
+#sp .sph input{min-height:36px;font-size:14px;padding:0 10px;color-scheme:dark}
+#sp .hold{font-size:13px;color:#e8c27a}
 #ov .box:has(#hc){width:min(760px,96%);max-height:calc(100% - 16px);overflow:auto;gap:10px;padding:18px 22px}
 #hc{display:grid;gap:6px}
 #hc .hct{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -480,7 +486,13 @@ async function setProfile(p){
    Ezért a kijelző saját reléjét a MOSTANI állapotára küldjük, toggle_after = 1000 + 10×cél mp-cel (21,5 °C → 1215).
    A kazán Shelly 1 Gen4 „krisztina-profil” szkriptje ezt felismeri, törli az időzítőt (a relé, így a profil sem változik),
    és a kijelzőn beállítja a célhőmérsékletet. A kézi érték a menetrend következő pontjáig érvényes. ---------- */
-const SP={want:null,busy:false,msg:'',msgK:''},SPMIN=15,SPMAX=26;
+/* Időtartam: „menetrend szerint” → 1000+10×cél (a következő menetrend-pontig, és töröl minden tartást);
+   „eddig: …” → 10000 + 1000×Q + 10×cél, ahol Q a tartás hossza negyedórákban (max. 30 nap).
+   Tartás alatt a szkript a menetrend pontjait átugorja (visszaállítja a célt), a végén visszaadja a menetrendnek. */
+const SP={want:null,busy:false,msg:'',msgK:'',mode:'sched',until:''},SPMIN=15,SPMAX=26,HOLDLS='krisztina-hold';
+const dtLocal=ms=>{const d=new Date(ms);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())};
+const holdGet=()=>{try{const h=JSON.parse(localStorage.getItem(HOLDLS)||'null');return h&&h.until>Date.now()?h:null}catch(e){return null}};
+const holdStamp=ms=>new Date(ms).toLocaleString('hu-HU',{month:'short',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit'});
 function v2(path,body){
   const run=async()=>{for(let i=0;;i++){const w=lastCall+(i?2500*i:1300)-Date.now();if(w>0)await sleep(w);lastCall=Date.now();
     const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),12000);let r,t;
@@ -490,6 +502,7 @@ function v2(path,body){
     if((r.status===429||/max_req|limit/i.test(t))&&i<3)continue;
     throw new Error(r.status===401||r.status===403?'A kulcs nem érvényes.':'A Shelly Cloud hibát jelzett ('+r.status+').')}};
   const p=chain.then(run,run);chain=p.catch(()=>{});return p}
+const p2=n=>String(n).padStart(2,'0');
 const nextRule=th=>{const n=th&&th.schedules&&th.schedules.next;if(!n||typeof n.target_C!=='number')return null;
   const m=/^\S+\s+(\d+)\s+(\d+)\s/.exec(n.timespec||'');return m?{at:p2(+m[2])+':'+p2(+m[1]),t:n.target_C}:null};
 function spView(){
@@ -500,22 +513,36 @@ function spView(){
   h+='<div class="spr"><button type="button" class="st" id="spm" aria-label="Fél fokkal kevesebb"'+(!ok||SP.busy||w<=SPMIN?' disabled':'')+'>−</button>';
   h+='<div class="spv'+(chg?' chg':'')+'" aria-live="polite">'+(w==null?'–':fmt1(w)+'<small> °C</small>')+'</div>';
   h+='<button type="button" class="st" id="spp" aria-label="Fél fokkal több"'+(!ok||SP.busy||w>=SPMAX?' disabled':'')+'>+</button>';
-  h+='<button type="button" class="go" id="spg"'+(!ok||SP.busy||!chg?' disabled':'')+'>Beállít</button></div>';
+  h+='<button type="button" class="go" id="spg"'+(!ok||SP.busy||(!chg&&SP.mode==='sched'&&!holdGet())?' disabled':'')+'>Beállít</button></div>';
+  if(!SP.until)SP.until=dtLocal(Math.ceil((Date.now()+864e5)/36e5)*36e5);
+  h+='<div class="sph"><span class="note">Meddig:</span><div class="seg"><button type="button" data-m="sched" aria-pressed="'+(SP.mode==='sched')+'">menetrend szerint</button><button type="button" data-m="until" aria-pressed="'+(SP.mode==='until')+'">eddig:</button></div>'+
+    '<input type="datetime-local" id="spu" value="'+SP.until+'" min="'+dtLocal(Date.now()+9e5)+'"'+(SP.mode==='until'?'':' hidden')+'></div>';
+  const hd=holdGet();if(hd&&cur===hd.t)h+='<p class="hold">Tartás: '+fmt1(hd.t)+' °C eddig: '+esc(holdStamp(hd.until))+'. Addig a menetrend nem írja felül. A „menetrend szerint” beállítás megszünteti.</p>';
   if(th&&!th.enable)h+='<p class="warn">A termosztát ki van kapcsolva a kijelzőn.</p>';
   else if(SP.msg)h+='<p class="'+(SP.msgK||'note')+'">'+esc(SP.msg)+'</p>';
-  else h+='<p class="note">'+(nr?'A menetrend '+nr.at+'-kor '+fmt1(nr.t)+' °C-ra állítja. ':'')+'A kézi érték a menetrend következő pontjáig marad. Beállítás 10–30 mp.</p>';
+  else if(SP.mode==='sched')h+='<p class="note">'+(nr?'A menetrend '+nr.at+'-kor '+fmt1(nr.t)+' °C-ra állítja. ':'')+'A kézi érték a menetrend következő pontjáig marad. Beállítás 10–30 mp.</p>';
+  else h+='<p class="note">A megadott időpontig a menetrend pontjait átugorja, utána visszaáll a menetrendre. Beállítás 10–30 mp.</p>';
   v.innerHTML=h;
   const step=d=>{SP.want=Math.min(SPMAX,Math.max(SPMIN,Math.round(((SP.want??cur)+d)*2)/2));SP.msg='';spView()};
-  $('spm').onclick=()=>step(-.5);$('spp').onclick=()=>step(.5);$('spg').onclick=()=>setTarget(SP.want)}
+  $('spm').onclick=()=>step(-.5);$('spp').onclick=()=>step(.5);$('spg').onclick=()=>setTarget(SP.want);
+  v.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{SP.mode=b.dataset.m;SP.msg='';spView()});
+  $('spu').onchange=e=>{SP.until=e.target.value;SP.msg='';spView()}}
 function spMsg(t,k){SP.msg=t;SP.msgK=k||'note';spView()}
 async function setTarget(T){
-  if(SP.busy||T==null)return;SP.busy=true;spMsg('Küldés: '+fmt1(T)+' °C…');
+  if(SP.busy||T==null)return;
+  let code=Math.round(1000+T*10),until=null;
+  if(SP.mode==='until'){until=new Date(SP.until).getTime();const q=Math.round((until-Date.now())/9e5);
+    if(isNaN(until)||q<1)return spMsg('Az időpont legalább negyedórával későbbi legyen.','err');
+    if(q>2880)return spMsg('Legfeljebb 30 napra lehet előre beállítani.','err');
+    until=Date.now()+q*9e5;code=10000+q*1000+Math.round(T*10)}
+  SP.busy=true;spMsg('Küldés: '+fmt1(T)+' °C'+(until?' eddig: '+holdStamp(until):'')+'…');
   try{
-    await v2('/v2/devices/api/set/switch',{id:WD,channel:0,on:!!TH.relay,toggle_after:Math.round(1000+T*10)});
+    await v2('/v2/devices/api/set/switch',{id:WD,channel:0,on:!!TH.relay,toggle_after:code});
+    try{if(until)localStorage.setItem(HOLDLS,JSON.stringify({t:T,until}));else localStorage.removeItem(HOLDLS)}catch(e){}
     spMsg('Elküldve, várom a kijelző visszajelzését…');
     let ok=false;const end=Date.now()+60000;
     while(Date.now()<end){await sleep(5000);await refresh();const th=TH.th;if(th&&th.target_C===T){ok=true;break}}
-    if(ok){SP.want=T;spMsg('Kész: a kívánt hőmérséklet '+fmt1(T)+' °C.','okm')}
+    if(ok){SP.want=T;spMsg('Kész: a kívánt hőmérséklet '+fmt1(T)+' °C'+(until?', eddig: '+holdStamp(until):'')+'.','okm')}
     else spMsg('A kijelző 60 mp alatt nem jelezte az új értéket. Nézd meg kicsit később.','err')}
   catch(e){spMsg(e.message,'err')}
   SP.busy=false;spView()}
@@ -530,7 +557,6 @@ const HSTORE={
   async set(r,c){try{if(D&&D.fs){await D.fs.mkdir('~/.krisztina-lakas',{recursive:true});await D.fs.writeFile(HPATH(r),JSON.stringify(c),'utf8')}
     else localStorage.setItem(HLS(r),JSON.stringify(c))}catch(e){}}};
 const hStamp=t=>new Date(t).toLocaleString('hu-HU',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
-const p2=n=>String(n).padStart(2,'0');
 const utcStr=ms=>{const d=new Date(ms);return d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate())+' '+p2(d.getUTCHours())+':00:00'};
 const toPts=h=>(h||[]).map(x=>({t:Date.parse(String(x.datetime).replace(' ','T')+'Z'),lo:x.min_temperature,hi:x.max_temperature,ok:x.available!==false&&typeof x.min_temperature==='number'&&typeof x.max_temperature==='number'}))
   .filter(p=>!isNaN(p.t)).map(p=>(p.v=p.ok?(p.lo+p.hi)/2:null,p));
