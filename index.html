@@ -364,14 +364,26 @@ function api(path,params,c){
   const run=async()=>{for(let i=0;;i++){const w=lastCall+(i?2500*i:1300)-Date.now();if(w>0)await sleep(w);lastCall=Date.now();
     try{return await curl(path,params,c||cfg)}catch(e){if(!e.rate||i>=3)throw e}}};
   const p=chain.then(run,run);chain=p.catch(()=>{});return p}
+function cloudErr(e){const err=new Error(e.max_req?'A Shelly Cloud most túl sok kérést kapott.':e.wrong_auth_key||e.invalid_token?'A kulcs nem érvényes.':(Object.values(e).join(', ')||'A Shelly Cloud hibát jelzett.'));err.rate=!!e.max_req;err.auth=!!(e.wrong_auth_key||e.invalid_token||e.unauthorized);return err}
+/* kapcsolás: a Shelly Cloud v2 API-ja (a régi /device/relay/control 2026-12 óta „invalid_token”-t ad) */
+const sw=(id,ch,on)=>api('/v2/devices/api/set/switch',{id,channel:ch,on:!!on});
+async function curl2(path,obj,c){
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),12000);
+  let r;try{r=await fetch(c.server.replace(/\/+$/,'')+path+'?auth_key='+encodeURIComponent(c.key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj),signal:ctl.signal})}
+  catch(e){throw new Error('Nem érem el a Shelly Cloudot. Van internet?')}finally{clearTimeout(to)}
+  const text=(await r.text()).trim();let j=null;if(text){try{j=JSON.parse(text)}catch(e){}}
+  if(r.status===429)throw cloudErr({max_req:1});
+  if(!r.ok||(j&&j.isok===false))throw cloudErr((j&&j.errors)||{});
+  return j}
 async function curl(path,params,c){
+  if(path.startsWith('/v2/'))return curl2(path,params,c);
   const body=new URLSearchParams(Object.assign({},params,{auth_key:c.key}));
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),12000);
   let r;try{r=await fetch(c.server.replace(/\/+$/,'')+path,{method:'POST',body,signal:ctl.signal})}
   catch(e){throw new Error('Nem érem el a Shelly Cloudot. Van internet?')}finally{clearTimeout(to)}
   const text=await r.text();
   let j;try{j=JSON.parse(text)}catch(e){throw new Error('A Shelly Cloud érthetetlen választ adott.')}
-  if(!j.isok){const e=j.errors||{};const err=new Error(e.max_req?'A Shelly Cloud most túl sok kérést kapott.':e.wrong_auth_key||e.invalid_token?'A kulcs nem érvényes.':(Object.values(e).join(', ')||'A Shelly Cloud hibát jelzett.'));err.rate=!!e.max_req;err.auth=!!(e.wrong_auth_key||e.invalid_token||e.unauthorized);throw err}
+  if(!j.isok)throw cloudErr(j.errors||{});
   return j.data}
 
 function setLive(kind,text){$('live').className='live '+(kind||'');$('livet').textContent=text}
@@ -417,10 +429,10 @@ async function toggle(d){
   if(!live||!d.state||!d.state.online||d.busy)return;
   /* A szellőzők csak impulzust kapnak: bekapcsolás, a Shelly auto_off-ja 1 mp múlva kikapcsolja. */
   if(d.t==='fan'){d.busy=true;d.fire=true;paint();
-    try{await api('/device/relay/control',{id:d.id,channel:d.ch,turn:'on'})}catch(e){setLive('bad',d.n+': '+e.message)}
+    try{await sw(d.id,d.ch,true)}catch(e){setLive('bad',d.n+': '+e.message)}
     d.busy=false;paint();setTimeout(()=>{d.fire=false;paint()},1200);setTimeout(refresh,2500);return}
   const want=!d.state.on;d.busy=true;paint();
-  try{await api('/device/relay/control',{id:d.id,channel:d.ch,turn:want?'on':'off'});d.state.on=want;if(!want)d.state.p=0}
+  try{await sw(d.id,d.ch,want);d.state.on=want;if(!want)d.state.p=0}
   catch(e){setLive('bad',d.n+': '+e.message)}
   d.busy=false;paint();setTimeout(refresh,1200)}
 
@@ -430,7 +442,7 @@ $('alloff').onclick=async()=>{const b=$('alloff');
   clearTimeout(armT);b.classList.remove('arm');b.textContent='Minden lámpa le';
   const on=DEV.filter(d=>d.t!=='fan'&&d.state&&d.state.on&&d.state.online);bulk=true;stop();const bad=[];
   on.forEach(d=>d.busy=true);paint();
-  for(const d of on){try{await api('/device/relay/control',{id:d.id,channel:d.ch,turn:'off'});d.state.on=false}catch(e){bad.push(d.n)}d.busy=false;paint()}
+  for(const d of on){try{await sw(d.id,d.ch,false);d.state.on=false}catch(e){bad.push(d.n)}d.busy=false;paint()}
   bulk=false;
   if(bad.length)setLive('bad','Nem kapcsolt le: '+bad.join(', '));
   await sleep(1500);if(live){await refresh();if(bad.length)setLive('bad','Nem kapcsolt le: '+bad.join(', '));timer=setInterval(refresh,6000)}paint();return;
@@ -456,8 +468,8 @@ function msg(t,k){TH.msg=t;TH.msgK=k||'note';profView()}
 async function setProfile(p){
   if(TH.busy)return;TH.busy=true;msg('Váltás: '+p.name+'…');
   try{
-    if(TH.relay===p.on){await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'off':'on'});await sleep(15000)}
-    await api('/device/relay/control',{id:WD,channel:0,turn:p.on?'on':'off'});
+    if(TH.relay===p.on){await sw(WD,0,!p.on);await sleep(15000)}
+    await sw(WD,0,p.on);
     msg('Elküldve, várom a kijelző visszajelzését…');
     let ok=false;const end=Date.now()+60000;while(Date.now()<end){await sleep(5000);await refresh();if(same(p.name,TH.pname)){ok=true;break}}
     msg(ok?'Kész: '+p.name+' az aktív profil.':'A relé átkapcsolt, de a kijelző 60 mp alatt nem jelezte a váltást. Nézd meg kicsit később.',ok?'okm':'err')}
